@@ -7,7 +7,7 @@ on:
     branches:
       - main
     paths:
-      - "folders/Quantum/**"
+      - "Quantum/**"
       - ".github/workflows/build.yml"
 
 permissions:
@@ -40,9 +40,16 @@ jobs:
           New-Item C:\src -ItemType Directory -Force | Out-Null
           New-Item C:\src\quantum-checkout -ItemType Directory -Force | Out-Null
 
-      - name: Install Git
+      - name: Check build environment
         shell: pwsh
         run: |
+          Write-Host "Checking available disk space..."
+          Get-PSDrive C
+
+          Write-Host "Checking Visual Studio..."
+          Get-Command cl.exe -ErrorAction SilentlyContinue
+
+          Write-Host "Checking Git..."
           git --version
 
       - name: Install depot_tools
@@ -83,9 +90,9 @@ jobs:
       - name: Apply Quantum patches
         shell: pwsh
         run: |
-          python "$env:GITHUB_WORKSPACE\folders\Quantum\scripts\apply_patches.py" `
+          python "$env:GITHUB_WORKSPACE\Quantum\scripts\apply_patches.py" `
             "$env:CHROMIUM_SRC" `
-            "$env:GITHUB_WORKSPACE\folders\Quantum\patches"
+            "$env:GITHUB_WORKSPACE\Quantum\patches"
 
       - name: Configure GN
         shell: pwsh
@@ -93,7 +100,7 @@ jobs:
           New-Item "$env:CHROMIUM_SRC\out\Quantum" -ItemType Directory -Force | Out-Null
 
           Copy-Item `
-            "$env:GITHUB_WORKSPACE\folders\Quantum\config\args.gn" `
+            "$env:GITHUB_WORKSPACE\Quantum\config\args.gn" `
             "$env:CHROMIUM_SRC\out\Quantum\args.gn" `
             -Force
 
