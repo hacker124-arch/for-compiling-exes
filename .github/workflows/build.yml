@@ -1,21 +1,127 @@
-- name: Apply Quantum patches
-  shell: pwsh
-  run: |
-    $src = "$env:RUNNER_TEMP\chromium\src"
 
-    python "$env:GITHUB_WORKSPACE\folders\Quantum\scripts\apply_patches.py" `
-      $src `
-      "$env:GITHUB_WORKSPACE\folders\Quantum\patches"
+name: Quantum Browser - Chromium Build
 
-- name: Configure GN
-  shell: pwsh
-  run: |
-    $src = "$env:RUNNER_TEMP\chromium\src"
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "folders/Quantum/**"
+      - ".github/workflows/build.yml"
 
-    Copy-Item `
-      "$env:GITHUB_WORKSPACE\folders\Quantum\config\args.gn" `
-      "$src\out\Quantum\args.gn" `
-      -Force
+permissions:
+  contents: read
 
-    Set-Location $src
-    gn gen out\Quantum
+concurrency:
+  group: quantum-chromium-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Quantum Browser for Windows
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    env:
+      DEPOT_TOOLS_WIN_TOOLCHAIN: "0"
+      DEPOT_TOOLS_UPDATE: "0"
+      CHROMIUM_SRC: C:\src\quantum-checkout\src
+
+    steps:
+      - name: Checkout Quantum project
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Prepare directories
+        shell: pwsh
+        run: |
+          New-Item C:\src -ItemType Directory -Force | Out-Null
+          New-Item C:\src\quantum-checkout -ItemType Directory -Force | Out-Null
+
+      - name: Install Git
+        shell: pwsh
+        run: |
+          git --version
+
+      - name: Install depot_tools
+        shell: pwsh
+        run: |
+          if (!(Test-Path C:\src\depot_tools\.git)) {
+            git clone https://chromium.googlesource.com/chromium/tools/depot_tools.git C:\src\depot_tools
+          }
+
+          Add-Content $env:GITHUB_PATH "C:\src\depot_tools"
+
+      - name: Bootstrap Chromium tools
+        shell: pwsh
+        run: |
+          gclient
+
+      - name: Download Chromium source
+        shell: pwsh
+        run: |
+          Set-Location C:\src\quantum-checkout
+
+          if (!(Test-Path .gclient)) {
+            fetch --no-history chromium
+          } else {
+            Set-Location src
+            gclient sync
+          }
+
+      - name: Verify Chromium checkout
+        shell: pwsh
+        run: |
+          if (!(Test-Path "$env:CHROMIUM_SRC\BUILD.gn")) {
+            throw "Chromium source checkout is missing or incomplete."
+          }
+
+          Write-Host "Chromium source checkout verified."
+
+      - name: Apply Quantum patches
+        shell: pwsh
+        run: |
+          python "$env:GITHUB_WORKSPACE\folders\Quantum\scripts\apply_patches.py" `
+            "$env:CHROMIUM_SRC" `
+            "$env:GITHUB_WORKSPACE\folders\Quantum\patches"
+
+      - name: Configure GN
+        shell: pwsh
+        run: |
+          New-Item "$env:CHROMIUM_SRC\out\Quantum" -ItemType Directory -Force | Out-Null
+
+          Copy-Item `
+            "$env:GITHUB_WORKSPACE\folders\Quantum\config\args.gn" `
+            "$env:CHROMIUM_SRC\out\Quantum\args.gn" `
+            -Force
+
+          Set-Location $env:CHROMIUM_SRC
+          gn gen out\Quantum
+
+      - name: Compile Quantum Browser
+        shell: pwsh
+        run: |
+          Set-Location $env:CHROMIUM_SRC
+
+          autoninja -C out\Quantum -j 2 mini_installer
+
+      - name: Verify installer
+        shell: pwsh
+        run: |
+          $installer = "$env:CHROMIUM_SRC\out\Quantum\mini_installer.exe"
+
+          if (!(Test-Path $installer)) {
+            throw "Quantum installer was not generated."
+          }
+
+          Get-Item $installer | Format-List Name, Length, FullName
+
+      - name: Upload Quantum installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Quantum-Browser-Windows
+          path: C:\src\quantum-checkout\src\out\Quantum\mini_installer.exe
+          if-no-files-found: error
+          retention-days: 7
