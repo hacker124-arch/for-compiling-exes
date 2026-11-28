@@ -1,106 +1,21 @@
+- name: Apply Quantum patches
+  shell: pwsh
+  run: |
+    $src = "$env:RUNNER_TEMP\chromium\src"
 
-name: Quantum Chromium Builder
+    python "$env:GITHUB_WORKSPACE\folders\Quantum\scripts\apply_patches.py" `
+      $src `
+      "$env:GITHUB_WORKSPACE\folders\Quantum\patches"
 
-on:
-  workflow_dispatch:
+- name: Configure GN
+  shell: pwsh
+  run: |
+    $src = "$env:RUNNER_TEMP\chromium\src"
 
-permissions:
-  contents: read
+    Copy-Item `
+      "$env:GITHUB_WORKSPACE\folders\Quantum\config\args.gn" `
+      "$src\out\Quantum\args.gn" `
+      -Force
 
-jobs:
-  build:
-    name: Build Quantum Browser
-    runs-on: [self-hosted, windows, x64]
-    timeout-minutes: 720
-
-    env:
-      DEPOT_TOOLS_WIN_TOOLCHAIN: "0"
-      QUANTUM_ROOT: C:\src\quantum-checkout
-
-    steps:
-      - name: Checkout Quantum repository
-        uses: actions/checkout@v4
-
-      - name: Check build machine
-        shell: powershell
-        run: |
-          $root = $env:QUANTUM_ROOT
-          $drive = [IO.Path]::GetPathRoot($root)
-          $id = $drive.TrimEnd('\')
-          $disk = Get-CimInstance Win32_LogicalDisk `
-            -Filter "DeviceID='$id'"
-
-          $free = [math]::Round($disk.FreeSpace / 1GB, 1)
-          $ram = [math]::Round(
-            (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 1
-          )
-
-          Write-Host "Free disk: $free GB"
-          Write-Host "RAM: $ram GB"
-
-          if ($disk.FileSystem -ne "NTFS") {
-            throw "Chromium checkout requires NTFS."
-          }
-
-          if ($free -lt 100) {
-            throw "At least 100 GB free disk space is required."
-          }
-
-          if ($ram -lt 8) {
-            throw "At least 8 GB RAM is required."
-          }
-
-          if ($ram -lt 16) {
-            Write-Warning "RAM is below Chromium's recommended amount."
-          }
-
-      - name: Install depot_tools
-        shell: powershell
-        run: |
-          New-Item C:\src -ItemType Directory -Force | Out-Null
-
-          if (!(Test-Path C:\src\depot_tools\.git)) {
-            git clone https://chromium.googlesource.com/chromium/tools/depot_tools.git C:\src\depot_tools
-          }
-
-          Add-Content $env:GITHUB_PATH "C:\src\depot_tools"
-
-      - name: Bootstrap Chromium tools
-        shell: cmd
-        run: |
-          gclient
-
-      - name: Download Chromium source
-        shell: cmd
-        run: |
-          cd /d C:\src
-          if not exist quantum-checkout\.gclient (
-            mkdir quantum-checkout
-            cd quantum-checkout
-            fetch --no-history chromium
-          ) else (
-            cd quantum-checkout\src
-            gclient sync
-          )
-
-      - name: Configure Quantum build
-        shell: cmd
-        run: |
-          cd /d C:\src\quantum-checkout\src
-
-          gn gen out\Quantum --args="is_debug=false is_component_build=true symbol_level=0 blink_symbol_level=0 v8_symbol_level=0"
-
-      - name: Compile Quantum Browser
-        shell: cmd
-        run: |
-          cd /d C:\src\quantum-checkout\src
-
-          autoninja -C out\Quantum -j 2 mini_installer
-
-      - name: Upload Quantum installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: Quantum-Browser-Windows
-          path: C:\src\quantum-checkout\src\out\Quantum\mini_installer.exe
-          if-no-files-found: error
-          retention-days: 7
+    Set-Location $src
+    gn gen out\Quantum
